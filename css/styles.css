@@ -96,40 +96,68 @@ nav a:first-child {
   padding: .5rem 0 clamp(2.5rem, 6vw, 4.5rem);
 }
 
+.hero-media {
+  position: relative;
+  overflow: hidden;
+  border-radius: 3px;
+}
+
 .banner {
   display: block;
   width: 100%;
   height: auto;
-  min-height: 170px;
+  min-height: 250px;
   object-fit: cover;
-  border-radius: 3px;
 }
 
-.intro {
+.hero-overlay {
+  position: absolute;
+  inset: 0;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
+  flex-direction: column;
+  justify-content: flex-end;
   align-items: flex-end;
-  gap: 1.2rem 2.5rem;
-  margin-top: 1.2rem;
+  text-align: right;
+  padding: clamp(1.1rem, 4vw, 2.8rem);
+  background: linear-gradient(
+    to top,
+    rgba(14, 12, 18, .88) 0%,
+    rgba(14, 12, 18, .48) 38%,
+    rgba(14, 12, 18, .08) 72%,
+    rgba(14, 12, 18, 0) 100%
+  );
 }
 
 h1 {
-  font: 400 clamp(4.2rem, 15vw, 11rem)/.82 'Bebas Neue', Impact, sans-serif;
-  letter-spacing: .015em;
+  color: #F7F4F9;
+  font: 600 clamp(2.9rem, 9.5vw, 7.2rem)/.9 'Antonio', 'Bebas Neue', Impact, sans-serif;
+  letter-spacing: -.015em;
+  text-transform: uppercase;
+  text-shadow: 0 3px 20px rgba(0, 0, 0, .65);
   margin: 0;
 }
 
-.side p {
-  max-width: 30ch;
-  margin: 0 0 1.2rem;
-  color: var(--mute);
-  font-size: 1.2rem;
+.hero-tagline {
+  color: rgba(247, 244, 249, .92);
+  font: italic 400 clamp(.95rem, 2vw, 1.35rem)/1.35 'Newsreader', Georgia, serif;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, .8);
+  margin: .45rem 0 0;
+  max-width: 34ch;
+}
+
+.hero-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 1.5rem;
+  margin-top: clamp(2rem, 4.5vw, 3.2rem);
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: .75rem;
 }
 
@@ -164,10 +192,10 @@ h1 {
 }
 
 .quote {
-  margin: clamp(2rem, 4vw, 3rem) 0 0;
-  padding: .25rem 0 .25rem 1.25rem;
-  border-left: 2px solid var(--gold);
-  max-width: 44ch;
+  margin: 0;
+  padding: 0;
+  max-width: 48ch;
+  text-align: center;
 }
 
 .quote p {
