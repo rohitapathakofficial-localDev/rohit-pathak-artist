@@ -24,7 +24,6 @@ rohit-pathak-artist/
         │   ├── humanoid-tree-muse-arch-framed.jpg
         │   ├── humanoid-tree-muse-hand-framed.jpg
         │   ├── interior-sunlit-room-studies.jpg
-        │   ├── interior-wall-and-desk-studies.jpg
         │   └── organic-question-framed.jpg
         └── graphite/
             ├── humanoid-tree-muse-arch.jpg
