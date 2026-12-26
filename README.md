@@ -12,7 +12,7 @@ rohit-pathak-artist/
 ├── css/
 │   └── styles.css
 ├── js/
-│   ├── drips.js
+│   ├── vines.js
 │   └── lightbox.js
 └── assets/
     └── images/

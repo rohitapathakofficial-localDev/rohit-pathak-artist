@@ -58,7 +58,7 @@ button:focus-visible {
   outline-offset: 3px;
 }
 
-#drip-canvas {
+#vines-canvas {
   position: fixed;
   inset: 0;
   width: 100%;
