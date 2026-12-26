@@ -1,6 +1,6 @@
-// Scroll-driven watercolor & graphite drip animation leaking from the hero image.
-// Drips gradually extend downward as the user scrolls down and retract with a
-// subtle water-like splash of droplets and ripples when scrolling back up.
+// Scroll-driven broad watercolor wash dripping seamlessly from the hero image.
+// Soft, wide, low-opacity paint curtains extend slowly downward as you scroll
+// down and retract with gentle liquid splash blooms when scrolling back up.
 (function () {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
@@ -12,15 +12,14 @@
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  // Curated fallback pigments matching hero-banner.jpg (portrait graphite -> red sphere -> umber figures)
-  const FALLBACK_PALETTE = [
-    [46, 42, 52],   // graphite charcoal
-    [68, 63, 74],   // pencil slate
-    [138, 42, 46],  // deep crimson
-    [172, 54, 52],  // sphere red
-    [156, 78, 78],  // dusty rose
-    [108, 72, 66],  // warm umber
-    [78, 56, 52],   // dark sepia
+  // Broad horizontal color stops sampled from hero-banner.jpg (fallback palette)
+  let colorStops = [
+    { u: 0.0, c: [58, 52, 66] },    // graphite portrait edge
+    { u: 0.25, c: [76, 68, 82] },   // pencil midtone
+    { u: 0.45, c: [152, 46, 48] },  // crimson sphere
+    { u: 0.62, c: [142, 66, 64] },  // dusty rose wash
+    { u: 0.82, c: [108, 72, 64] },  // warm umber
+    { u: 1.0, c: [84, 58, 54] },    // deep sepia edge
   ];
 
   let vw = 0;
@@ -30,27 +29,48 @@
   let maxScrollReached = window.scrollY;
   let smoothScrollVel = 0;
   let topSplashCooldown = 0;
+  let lastBloomTime = 0;
   let running = true;
   let time = 0;
 
-  const DRIP_COUNT = 22;
-  const drips = [];
-  const splashes = [];
-  const ripples = [];
-  const MAX_SPLASHES = 160;
-  const MAX_RIPPLES = 36;
-
-  // Deterministic pseudo-random helper so layout feels composed, not erratic
-  function seeded(i, salt) {
-    const x = Math.sin((i + 1) * 127.1 + salt * 311.7) * 43758.5453123;
-    return x - Math.floor(x);
+  // Broad, overlapping lobes that form two continuous watercolor curtains
+  function createCurtain(count, seedOffset, baseReach, baseVis) {
+    const lobes = [];
+    for (let i = 0; i < count; i++) {
+      const s = Math.sin((i + 1) * 91.7 + seedOffset * 213.3) * 43758.5453;
+      const r1 = s - Math.floor(s);
+      const s2 = Math.sin((i + 1) * 47.3 + seedOffset * 137.9) * 29431.213;
+      const r2 = s2 - Math.floor(s2);
+      const s3 = Math.sin((i + 1) * 163.1 + seedOffset * 71.7) * 18421.771;
+      const r3 = s3 - Math.floor(s3);
+      lobes.push({
+        u: i / (count - 1),
+        reach: baseReach + r1 * 0.42,
+        vis: baseVis * (0.72 + r2 * 0.62),
+        phase: r3 * Math.PI * 2,
+        amp: 10 + r2 * 22,
+        len: 14 + r1 * 24,
+        vel: 0,
+      });
+    }
+    return lobes;
   }
 
-  function samplePaletteFromHero() {
-    const sampled = [];
+  const backWash = createCurtain(8, 1, 0.58, 0.028);
+  const frontWash = createCurtain(10, 2, 0.42, 0.04);
+  const blooms = [];
+  const ripples = [];
+  const MAX_BLOOMS = 40;
+  const MAX_RIPPLES = 24;
+
+  // Reusable offscreen canvas so layered washes stay truly translucent over each other
+  const layerCanvas = document.createElement('canvas');
+  const lctx = layerCanvas.getContext('2d');
+
+  function sampleColorStopsFromHero() {
     try {
-      const w = 96;
-      const h = 14;
+      const w = 72;
+      const h = 16;
       const off = document.createElement('canvas');
       off.width = w;
       off.height = h;
@@ -58,20 +78,21 @@
       octx.drawImage(
         heroImg,
         0,
-        Math.max(0, heroImg.naturalHeight * 0.72),
+        Math.max(0, heroImg.naturalHeight * 0.68),
         heroImg.naturalWidth,
-        heroImg.naturalHeight * 0.28,
+        heroImg.naturalHeight * 0.32,
         0,
         0,
         w,
         h
       );
       const data = octx.getImageData(0, 0, w, h).data;
-      for (let i = 0; i < DRIP_COUNT; i++) {
-        const u = 0.02 + (i / (DRIP_COUNT - 1)) * 0.96;
+      const stops = [];
+      const stopUs = [0.0, 0.22, 0.44, 0.64, 0.84, 1.0];
+      for (const u of stopUs) {
         const cx = Math.min(w - 1, Math.max(0, Math.round(u * (w - 1))));
         let r = 0, g = 0, b = 0, count = 0;
-        for (let dx = -2; dx <= 2; dx++) {
+        for (let dx = -4; dx <= 4; dx++) {
           const px = Math.min(w - 1, Math.max(0, cx + dx));
           for (let py = 0; py < h; py++) {
             const idx = (py * w + px) * 4;
@@ -81,75 +102,25 @@
             count++;
           }
         }
-        r = r / count;
-        g = g / count;
-        b = b / count;
-        // Gently enrich pigment contrast so washes feel like watercolour/ink
+        r /= count;
+        g /= count;
+        b /= count;
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        if (lum > 185) {
-          // Lift very pale paper pixels toward charcoal graphite / muted rose
-          const isLeft = u < 0.36;
-          if (isLeft) {
-            r = 56; g = 52; b = 64;
-          } else {
-            r = 152; g = 68; b = 68;
-          }
+        if (lum > 180) {
+          r = u < 0.34 ? 66 : 148;
+          g = u < 0.34 ? 60 : 66;
+          b = u < 0.34 ? 74 : 66;
         } else {
-          // Slightly saturate red/warm regions
           const avg = (r + g + b) / 3;
-          r = Math.min(255, Math.max(0, r + (r - avg) * 0.45));
-          g = Math.min(255, Math.max(0, g + (g - avg) * 0.45));
-          b = Math.min(255, Math.max(0, b + (b - avg) * 0.45));
+          r = Math.min(255, Math.max(0, r + (r - avg) * 0.35));
+          g = Math.min(255, Math.max(0, g + (g - avg) * 0.35));
+          b = Math.min(255, Math.max(0, b + (b - avg) * 0.35));
         }
-        sampled.push([Math.round(r), Math.round(g), Math.round(b)]);
+        stops.push({ u, c: [Math.round(r), Math.round(g), Math.round(b)] });
       }
-      return sampled;
+      colorStops = stops;
     } catch {
-      return null;
-    }
-  }
-
-  function initDrips() {
-    drips.length = 0;
-    for (let i = 0; i < DRIP_COUNT; i++) {
-      const baseU = 0.02 + (i / (DRIP_COUNT - 1)) * 0.96;
-      const jitter = (seeded(i, 1) - 0.5) * 0.032;
-      const u = Math.min(0.985, Math.max(0.015, baseU + jitter));
-      const isEdge = u < 0.09 || u > 0.91;
-      const isCenterRed = u > 0.34 && u < 0.66;
-      const fb = FALLBACK_PALETTE[Math.min(
-        FALLBACK_PALETTE.length - 1,
-        Math.floor(u * FALLBACK_PALETTE.length)
-      )];
-
-      drips.push({
-        u,
-        color: fb.slice(),
-        width: isEdge
-          ? 7 + seeded(i, 2) * 9
-          : isCenterRed
-            ? 4.5 + seeded(i, 2) * 9.5
-            : 3.5 + seeded(i, 2) * 7.5,
-        viscosity: 0.018 + seeded(i, 3) * 0.045,
-        reachFactor: isEdge
-          ? 0.85 + seeded(i, 4) * 0.35
-          : 0.36 + seeded(i, 4) * 0.82,
-        idleLength: 8 + seeded(i, 5) * (isCenterRed ? 34 : 20),
-        phase: seeded(i, 6) * Math.PI * 2,
-        swayAmp: 1.5 + seeded(i, 7) * 5.2,
-        swayFreq: 0.008 + seeded(i, 8) * 0.01,
-        length: 6 + seeded(i, 5) * 14,
-        velocity: 0,
-        lastSplashTime: 0,
-      });
-    }
-  }
-
-  function applySampledColors() {
-    const palette = samplePaletteFromHero();
-    if (!palette) return;
-    for (let i = 0; i < drips.length; i++) {
-      drips[i].color = palette[i] || drips[i].color;
+      // Keep curated fallback stops
     }
   }
 
@@ -159,40 +130,10 @@
     vh = window.innerHeight;
     canvas.width = Math.round(vw * dpr);
     canvas.height = Math.round(vh * dpr);
+    layerCanvas.width = canvas.width;
+    layerCanvas.height = canvas.height;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-
-  function spawnSplash(x, y, color, count, strength) {
-    for (let i = 0; i < count; i++) {
-      if (splashes.length >= MAX_SPLASHES) splashes.shift();
-      const spread = (Math.random() - 0.5) * Math.PI * 1.15;
-      const speed = (1.6 + Math.random() * 4.4) * strength;
-      splashes.push({
-        x: x + (Math.random() - 0.5) * 8,
-        y: y + (Math.random() - 0.5) * 4,
-        vx: Math.sin(spread) * speed * 1.15,
-        vy: -Math.abs(Math.cos(spread)) * speed - 0.8 * strength,
-        r: 1.6 + Math.random() * 3.8 * Math.min(1.4, strength),
-        life: 1,
-        decay: 0.018 + Math.random() * 0.022,
-        color,
-      });
-    }
-    if (ripples.length >= MAX_RIPPLES) ripples.shift();
-    ripples.push({
-      x,
-      y,
-      rx: 4,
-      ry: 1.5,
-      maxRx: 18 + Math.random() * 28 * Math.min(1.6, strength),
-      life: 0.72,
-      decay: 0.024 + Math.random() * 0.012,
-      color,
-    });
-  }
-
-  function rgba(c, a) {
-    return `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+    lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
   function isDarkMode() {
@@ -202,100 +143,130 @@
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
 
-  function drawDrip(x, topY, len, d, dark) {
-    if (len <= 1) return;
-    const tipY = topY + len;
-    // Skip drawing only if completely above viewport
-    if (tipY < -40 || topY > vh + 40) return;
-
-    const clampedBottom = Math.min(tipY, vh + 40);
-    const drawnLen = clampedBottom - topY;
-    const segments = Math.max(8, Math.min(44, Math.ceil(drawnLen / 22)));
-    const step = drawnLen / segments;
-
-    const sway = (y) => {
-      const dist = y - topY;
-      const taper = Math.min(1, dist / 90);
-      return Math.sin(dist * d.swayFreq + d.phase + time * 0.35) * d.swayAmp * taper;
-    };
-
-    const bodyAlpha = dark ? 0.5 : 0.42;
-    const haloAlpha = dark ? 0.18 : 0.15;
-
-    // 1. Soft watercolor bleed halo behind the main stream
-    ctx.beginPath();
-    ctx.moveTo(x - d.width * 1.15, topY);
-    for (let s = 1; s <= segments; s++) {
-      const yy = topY + s * step;
-      const frac = (yy - topY) / Math.max(1, len);
-      const w = d.width * (1.28 - frac * 0.42);
-      ctx.lineTo(x + sway(yy) - w, yy);
+  function lerpColorAt(u) {
+    const clamped = Math.min(1, Math.max(0, u));
+    for (let i = 0; i < colorStops.length - 1; i++) {
+      const a = colorStops[i];
+      const b = colorStops[i + 1];
+      if (clamped >= a.u && clamped <= b.u) {
+        const t = (clamped - a.u) / Math.max(0.0001, b.u - a.u);
+        return [
+          Math.round(a.c[0] + (b.c[0] - a.c[0]) * t),
+          Math.round(a.c[1] + (b.c[1] - a.c[1]) * t),
+          Math.round(a.c[2] + (b.c[2] - a.c[2]) * t),
+        ];
+      }
     }
-    for (let s = segments; s >= 1; s--) {
-      const yy = topY + s * step;
-      const frac = (yy - topY) / Math.max(1, len);
-      const w = d.width * (1.28 - frac * 0.42);
-      ctx.lineTo(x + sway(yy) + w, yy);
-    }
-    ctx.closePath();
-    ctx.fillStyle = rgba(d.color, haloAlpha);
-    ctx.fill();
+    return colorStops[colorStops.length - 1].c;
+  }
 
-    // 2. Main tapered ink/watercolour stream with hanging drop tip
-    const grad = ctx.createLinearGradient(0, topY, 0, tipY);
-    grad.addColorStop(0, rgba(d.color, bodyAlpha * 1.25));
-    grad.addColorStop(0.55, rgba(d.color, bodyAlpha));
-    grad.addColorStop(1, rgba(d.color, Math.min(0.82, bodyAlpha * 1.55)));
+  function rgba(c, a) {
+    return `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+  }
 
-    ctx.beginPath();
-    const startW = d.width * 0.92;
-    ctx.moveTo(x - startW, topY);
-    for (let s = 1; s <= segments; s++) {
-      const yy = topY + s * step;
-      const frac = (yy - topY) / Math.max(1, len);
-      const neck = Math.sin(frac * Math.PI * 3 + d.phase) * 0.08;
-      const w = Math.max(1.2, d.width * (0.68 - frac * 0.36 + neck));
-      ctx.lineTo(x + sway(yy) - w, yy);
-    }
-    const endX = x + sway(clampedBottom);
-    const bulbR = d.width * (0.72 + Math.min(0.28, len / 900));
-    if (tipY <= vh + 40) {
-      ctx.bezierCurveTo(
-        endX - bulbR * 0.95,
-        tipY - bulbR * 0.45,
-        endX - bulbR * 0.85,
-        tipY + bulbR * 0.78,
-        endX,
-        tipY + bulbR * 0.82
-      );
-      ctx.bezierCurveTo(
-        endX + bulbR * 0.85,
-        tipY + bulbR * 0.78,
-        endX + bulbR * 0.95,
-        tipY - bulbR * 0.45,
-        endX + d.width * 0.35,
-        tipY - bulbR * 0.7
-      );
-    }
-    for (let s = segments; s >= 1; s--) {
-      const yy = topY + s * step;
-      const frac = (yy - topY) / Math.max(1, len);
-      const neck = Math.sin(frac * Math.PI * 3 + d.phase) * 0.08;
-      const w = Math.max(1.2, d.width * (0.68 - frac * 0.36 + neck));
-      ctx.lineTo(x + sway(yy) + w, yy);
-    }
-    ctx.lineTo(x + startW, topY);
-    ctx.closePath();
-    ctx.fillStyle = grad;
-    ctx.fill();
+  function spawnSplashBloom(x, y, color, strength) {
+    if (blooms.length >= MAX_BLOOMS) blooms.shift();
+    blooms.push({
+      x: x + (Math.random() - 0.5) * 28,
+      y: y + (Math.random() - 0.5) * 10,
+      vx: (Math.random() - 0.5) * 1.4 * strength,
+      vy: -(0.6 + Math.random() * 1.8) * strength,
+      r: 16 + Math.random() * 24 * Math.min(1.4, strength),
+      grow: 0.9 + Math.random() * 1.2,
+      life: 1,
+      decay: 0.02 + Math.random() * 0.015,
+      color,
+    });
 
-    // 3. Subtle wet specular highlight on the teardrop tip
-    if (tipY <= vh + 30 && len > 10) {
-      ctx.beginPath();
-      ctx.arc(endX - bulbR * 0.24, tipY + bulbR * 0.05, Math.max(0.9, bulbR * 0.22), 0, Math.PI * 2);
-      ctx.fillStyle = dark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.52)';
-      ctx.fill();
+    if (ripples.length >= MAX_RIPPLES) ripples.shift();
+    ripples.push({
+      x,
+      y,
+      rx: 14,
+      maxRx: 52 + Math.random() * 68 * Math.min(1.5, strength),
+      life: 0.65,
+      decay: 0.02 + Math.random() * 0.01,
+      color,
+    });
+  }
+
+  function updateCurtain(lobes, scrollY, exposedBelowHero, scrollProgress, maxLen) {
+    for (let i = 0; i < lobes.length; i++) {
+      const l = lobes[i];
+      const idle = 18 + Math.sin(l.phase + time * 0.45) * 8;
+      const target =
+        scrollY < 16
+          ? idle
+          : Math.min(
+              maxLen,
+              idle + exposedBelowHero * (0.28 + l.reach * 0.58) + scrollProgress * 95 * l.reach
+            );
+      // Smooth viscous flow down; slightly brisker pull-up on reverse scroll
+      const ease = target < l.len ? Math.min(0.14, l.vis * 2.2) : l.vis;
+      l.vel = l.vel * 0.76 + (target - l.len) * ease;
+      l.len = Math.max(10, l.len + l.vel);
     }
+  }
+
+  function drawCurtain(lobes, heroLeft, heroWidth, topY, alphaPeak, alphaMid, alphaEdge) {
+    // Extend slightly beyond hero left/right edges so the wash breathes naturally
+    const bleedX = Math.min(56, Math.max(18, (vw - heroWidth) * 0.4));
+    const leftX = heroLeft - bleedX;
+    const width = heroWidth + bleedX * 2;
+    const count = lobes.length;
+
+    const pts = [];
+    let deepest = 0;
+    for (let i = 0; i < count; i++) {
+      const l = lobes[i];
+      const wave = Math.sin(time * 0.55 + l.phase) * l.amp * 0.28;
+      const x = leftX + (i / (count - 1)) * width;
+      const y = topY + l.len + wave;
+      if (y > deepest) deepest = y;
+      pts.push({ x, y });
+    }
+    if (deepest < -20 || topY > vh + 20) return;
+
+    const drawTop = Math.max(-20, topY);
+    const bottomRef = Math.min(Math.max(drawTop + 40, deepest), vh + 80);
+
+    lctx.clearRect(0, 0, vw, vh);
+    lctx.globalCompositeOperation = 'source-over';
+
+    // Smooth continuous wavy curtain path (broad rounded watercolor tongues)
+    lctx.beginPath();
+    lctx.moveTo(pts[0].x, drawTop);
+    lctx.lineTo(pts[0].x, Math.min(vh + 80, pts[0].y));
+    for (let i = 0; i < pts.length - 1; i++) {
+      const curr = pts[i];
+      const next = pts[i + 1];
+      const midX = (curr.x + next.x) * 0.5;
+      const cy = Math.min(vh + 80, curr.y);
+      const ny = Math.min(vh + 80, next.y);
+      lctx.bezierCurveTo(midX, cy, midX, ny, next.x, ny);
+    }
+    lctx.lineTo(pts[pts.length - 1].x, drawTop);
+    lctx.closePath();
+
+    // Horizontal pigment gradient matching hero-banner.jpg
+    const hGrad = lctx.createLinearGradient(leftX, 0, leftX + width, 0);
+    for (const stop of colorStops) {
+      hGrad.addColorStop(stop.u, rgba(stop.c, 1));
+    }
+    lctx.fillStyle = hGrad;
+    lctx.fill();
+
+    // Vertical opacity fade so drips soften naturally and keep content readable
+    lctx.globalCompositeOperation = 'destination-in';
+    const vMask = lctx.createLinearGradient(0, drawTop, 0, bottomRef);
+    vMask.addColorStop(0, `rgba(0,0,0,${alphaPeak})`);
+    vMask.addColorStop(0.55, `rgba(0,0,0,${alphaMid})`);
+    vMask.addColorStop(1, `rgba(0,0,0,${alphaEdge})`);
+    lctx.fillStyle = vMask;
+    lctx.fillRect(0, 0, vw, vh);
+    lctx.globalCompositeOperation = 'source-over';
+
+    ctx.drawImage(layerCanvas, 0, 0, vw, vh);
   }
 
   function frame() {
@@ -306,120 +277,100 @@
     const deltaY = scrollY - lastScrollY;
     lastScrollY = scrollY;
     if (scrollY > maxScrollReached) maxScrollReached = scrollY;
-    smoothScrollVel = smoothScrollVel * 0.78 + deltaY * 0.22;
+    smoothScrollVel = smoothScrollVel * 0.8 + deltaY * 0.2;
     if (topSplashCooldown > 0) topSplashCooldown -= 0.016;
 
     const heroRect = heroMedia.getBoundingClientRect();
-    const heroBottomViewport = heroRect.bottom;
+    const topY = heroRect.bottom;
     const heroLeft = heroRect.left;
     const heroWidth = heroRect.width;
+    const heroBottomDoc = topY + scrollY;
 
-    // Document-relative bottom edge of hero & how far user has scrolled below it
-    const heroBottomDoc = heroBottomViewport + scrollY;
     const maxDocScroll = Math.max(1, document.documentElement.scrollHeight - vh);
     const scrollProgress = Math.min(1, Math.max(0, scrollY / maxDocScroll));
     const exposedBelowHero = Math.max(0, scrollY + vh - heroBottomDoc);
+    const maxLen = Math.max(200, document.documentElement.scrollHeight - heroBottomDoc);
 
     const dark = isDarkMode();
     ctx.clearRect(0, 0, vw, vh);
 
-    // Subtle pooling edge directly under the hero border when visible
-    if (heroBottomViewport > -10 && heroBottomViewport < vh + 20) {
-      const seamGrad = ctx.createLinearGradient(0, heroBottomViewport - 2, 0, heroBottomViewport + 14);
-      seamGrad.addColorStop(0, dark ? 'rgba(138, 42, 46, 0.35)' : 'rgba(138, 42, 46, 0.24)');
-      seamGrad.addColorStop(1, 'rgba(138, 42, 46, 0)');
-      ctx.fillStyle = seamGrad;
-      ctx.fillRect(heroLeft, heroBottomViewport - 1, heroWidth, 15);
+    updateCurtain(backWash, scrollY, exposedBelowHero, scrollProgress, maxLen);
+    updateCurtain(frontWash, scrollY, exposedBelowHero, scrollProgress, maxLen);
+
+    // Subtle, readable watercolor wash opacities (never overpowering text or artwork)
+    if (dark) {
+      drawCurtain(backWash, heroLeft, heroWidth, topY, 0.22, 0.14, 0.06);
+      drawCurtain(frontWash, heroLeft, heroWidth, topY, 0.26, 0.15, 0.05);
+    } else {
+      drawCurtain(backWash, heroLeft, heroWidth, topY, 0.16, 0.1, 0.04);
+      drawCurtain(frontWash, heroLeft, heroWidth, topY, 0.2, 0.11, 0.035);
     }
 
-    const scrollingUpHard = smoothScrollVel < -2.4;
+    // Soft splash blooms when scrolling back up
+    if (smoothScrollVel < -2.6 && time - lastBloomTime > 0.12) {
+      const strength = Math.min(1.5, Math.max(0.65, Math.abs(smoothScrollVel) / 14));
+      const idx = Math.floor(Math.random() * frontWash.length);
+      const lobe = frontWash[idx];
+      const bx = heroLeft + lobe.u * heroWidth;
+      const by = Math.min(vh - 20, Math.max(topY + 4, topY + lobe.len * 0.72));
+      if (by > -10 && by < vh + 10) {
+        spawnSplashBloom(bx, by, lerpColorAt(lobe.u), strength);
+        lastBloomTime = time;
+      }
+    }
 
-    // Trigger celebratory splash across hero bottom edge when returning to the top
-    if (scrollY < 32 && maxScrollReached > 180 && topSplashCooldown <= 0 && heroBottomViewport > 0) {
-      for (let i = 0; i < 6; i++) {
-        const d = drips[Math.floor(Math.random() * drips.length)];
-        const sx = heroLeft + d.u * heroWidth;
-        spawnSplash(sx, heroBottomViewport, d.color, 5, 1.1);
+    // Gentle wide splash across the hero edge when returning to the top
+    if (scrollY < 32 && maxScrollReached > 180 && topSplashCooldown <= 0 && topY > 0) {
+      for (let i = 0; i < 4; i++) {
+        const u = 0.15 + i * 0.23;
+        spawnSplashBloom(heroLeft + u * heroWidth, topY + 6, lerpColorAt(u), 1.15);
       }
       maxScrollReached = 0;
-      topSplashCooldown = 1.2;
+      topSplashCooldown = 1.1;
     }
 
-    // Update & render each drip stream
-    for (let i = 0; i < drips.length; i++) {
-      const d = drips[i];
-      const x = heroLeft + d.u * heroWidth;
-
-      // Target length slowly follows scroll down the entire page, retracts as you scroll up
-      const travelReach =
-        scrollY < 20
-          ? d.idleLength
-          : d.idleLength + exposedBelowHero * (0.42 + d.reachFactor * 0.62) + scrollProgress * 120 * d.reachFactor;
-      const targetLen = Math.max(d.idleLength, Math.min(document.documentElement.scrollHeight - heroBottomDoc, travelReach));
-
-      // Retract slightly faster than dripping so upward scroll triggers a crisp splash feel
-      const ease = targetLen < d.length ? Math.min(0.14, d.viscosity * 2.2) : d.viscosity;
-      const prevLen = d.length;
-      const force = (targetLen - d.length) * ease;
-      d.velocity = d.velocity * 0.72 + force;
-      d.length = Math.max(4, d.length + d.velocity);
-
-      // Spawn water-like splash droplets when retracting during upward scroll
-      const tipViewportY = heroBottomViewport + d.length;
-      if (
-        (scrollingUpHard || d.length < prevLen - 2.6) &&
-        tipViewportY > 0 &&
-        tipViewportY < vh &&
-        time - d.lastSplashTime > 0.14 &&
-        Math.random() < Math.min(0.65, Math.abs(smoothScrollVel) / 14)
-      ) {
-        const strength = Math.min(1.5, Math.max(0.65, Math.abs(smoothScrollVel) / 12));
-        spawnSplash(x, Math.max(heroBottomViewport, tipViewportY), d.color, 2 + Math.floor(Math.random() * 3), strength);
-        d.lastSplashTime = time;
+    // Render soft radial watercolor splash blooms
+    for (let i = blooms.length - 1; i >= 0; i--) {
+      const b = blooms[i];
+      b.x += b.vx;
+      b.y += b.vy;
+      b.vy += 0.04;
+      b.r += b.grow;
+      b.life -= b.decay;
+      if (b.life <= 0) {
+        blooms.splice(i, 1);
+        continue;
       }
-
-      drawDrip(x, heroBottomViewport, d.length, d, dark);
+      const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
+      const peak = b.life * (dark ? 0.16 : 0.13);
+      g.addColorStop(0, rgba(b.color, peak));
+      g.addColorStop(0.65, rgba(b.color, peak * 0.45));
+      g.addColorStop(1, rgba(b.color, 0));
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.fillStyle = g;
+      ctx.fill();
     }
 
-    // Update & render expanding water ripple rings
+    // Render soft expanding horizontal water ripples
     for (let i = ripples.length - 1; i >= 0; i--) {
       const rp = ripples[i];
-      rp.rx += (rp.maxRx - rp.rx) * 0.12;
-      rp.ry = rp.rx * 0.34;
+      rp.rx += (rp.maxRx - rp.rx) * 0.09;
       rp.life -= rp.decay;
       if (rp.life <= 0) {
         ripples.splice(i, 1);
         continue;
       }
       ctx.beginPath();
-      ctx.ellipse(rp.x, rp.y, rp.rx, rp.ry, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = rgba(rp.color, rp.life * (dark ? 0.55 : 0.45));
-      ctx.lineWidth = 1.4;
+      ctx.ellipse(rp.x, rp.y, rp.rx, rp.rx * 0.22, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(rp.color, rp.life * (dark ? 0.24 : 0.18));
+      ctx.lineWidth = 1.6;
       ctx.stroke();
-    }
-
-    // Update & render flying splash droplets
-    for (let i = splashes.length - 1; i >= 0; i--) {
-      const sp = splashes[i];
-      sp.x += sp.vx;
-      sp.y += sp.vy;
-      sp.vy += 0.24; // gravity
-      sp.vx *= 0.985;
-      sp.life -= sp.decay;
-      if (sp.life <= 0) {
-        splashes.splice(i, 1);
-        continue;
-      }
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, sp.r * (0.45 + 0.55 * sp.life), 0, Math.PI * 2);
-      ctx.fillStyle = rgba(sp.color, sp.life * (dark ? 0.72 : 0.62));
-      ctx.fill();
     }
 
     requestAnimationFrame(frame);
   }
 
-  initDrips();
   resize();
   window.addEventListener('resize', resize, { passive: true });
   window.addEventListener('visibilitychange', () => {
@@ -428,9 +379,9 @@
   });
 
   if (heroImg.complete && heroImg.naturalWidth > 0) {
-    applySampledColors();
+    sampleColorStopsFromHero();
   } else {
-    heroImg.addEventListener('load', applySampledColors, { once: true });
+    heroImg.addEventListener('load', sampleColorStopsFromHero, { once: true });
   }
 
   requestAnimationFrame(frame);
